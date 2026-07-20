@@ -1,0 +1,6 @@
+.mcp-rag/
+.agents/
+.gocache/
+bin/
+*.exe
+*.test

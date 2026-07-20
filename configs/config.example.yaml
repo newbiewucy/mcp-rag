@@ -1,0 +1,18 @@
+server:
+  name: mcp-rag
+  version: 0.1.0-stage0
+  transport: stdio
+
+storage:
+  data_dir: .mcp-rag
+  metadata_store: json
+
+logging:
+  level: info
+
+technical_decisions:
+  mcp_sdk: github.com/modelcontextprotocol/go-sdk
+  mcp_transport: stdio
+  agent_orchestration: Eino Graph / Workflow
+  metadata_stage0: local JSON file
+  metadata_target: SQLite
