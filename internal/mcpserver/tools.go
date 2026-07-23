@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"mcp-rag/internal/app"
+	"mcp-rag/internal/ingest"
 	"mcp-rag/internal/storage"
 )
 
@@ -17,7 +18,12 @@ type LoadBookInput struct {
 }
 
 type LoadBookData struct {
-	NextStage string `json:"next_stage" jsonschema:"next implementation stage"`
+	BookID       string `json:"book_id" jsonschema:"stable book id"`
+	Title        string `json:"title" jsonschema:"book title"`
+	Format       string `json:"format" jsonschema:"source format"`
+	ChapterCount int    `json:"chapter_count" jsonschema:"parsed chapter count"`
+	ChunkCount   int    `json:"chunk_count" jsonschema:"generated chunk count"`
+	Status       string `json:"status" jsonschema:"ingest status"`
 }
 
 type ListBooksInput struct{}
@@ -42,18 +48,22 @@ type GetChapterInput struct {
 }
 
 type GetChapterData struct {
-	NextStage string `json:"next_stage" jsonschema:"next implementation stage"`
+	BookID   string   `json:"book_id" jsonschema:"owning book id"`
+	Chapter  string   `json:"chapter" jsonschema:"chapter title"`
+	Order    int      `json:"order" jsonschema:"chapter order"`
+	Text     string   `json:"text" jsonschema:"chapter text"`
+	ChunkIDs []string `json:"chunk_ids" jsonschema:"chunks generated from this chapter"`
 }
 
 func registerTools(server *mcp.Server, deps Dependencies) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "load_book",
-		Description: "Stage 0 registered tool: import and index a local book in Stage 1.",
+		Description: "Import a local txt/md/epub book, detect chapters, create chunks, and store metadata.",
 	}, deps.loadBook)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_books",
-		Description: "List local book metadata from the Stage 0 metadata store.",
+		Description: "List local book metadata from the current metadata store.",
 	}, deps.listBooks)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -63,7 +73,7 @@ func registerTools(server *mcp.Server, deps Dependencies) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_chapter",
-		Description: "Stage 0 registered tool: read chapter text after ingest is implemented.",
+		Description: "Read a stored chapter by exact title. book_id is optional only when one book is indexed.",
 	}, deps.getChapter)
 }
 
@@ -73,9 +83,23 @@ func (d Dependencies) loadBook(ctx context.Context, req *mcp.CallToolRequest, in
 	if strings.TrimSpace(input.Path) == "" {
 		return nil, app.ToolResponse[LoadBookData]{}, app.NewError(app.ErrInvalidArgument, "path is required", true, "pass a local txt/md/epub/pdf path")
 	}
-	d.Logger.Info("stage0 load_book called", "path", input.Path, "title", input.Title)
-	return nil, app.Planned("load_book is registered; book parsing and indexing are implemented in Stage 1.", LoadBookData{
-		NextStage: "Stage 1: BookLoader, chapter detection, chunking, and metadata writes",
+	doc, err := ingest.NewFileLoader().Load(input.Path, input.Title)
+	if err != nil {
+		return nil, app.ToolResponse[LoadBookData]{}, err
+	}
+	result, err := d.Store.AddDocument(doc, input.ForceReindex)
+	if err != nil {
+		return nil, app.ToolResponse[LoadBookData]{}, err
+	}
+
+	d.Logger.Info("book indexed", "book_id", result.Book.ID, "title", result.Book.Title, "chapters", result.ChapterCount, "chunks", result.ChunkCount)
+	return nil, app.OK("book indexed", LoadBookData{
+		BookID:       result.Book.ID,
+		Title:        result.Book.Title,
+		Format:       result.Book.Format,
+		ChapterCount: result.ChapterCount,
+		ChunkCount:   result.ChunkCount,
+		Status:       result.Book.Status,
 	}), nil
 }
 
@@ -108,8 +132,20 @@ func (d Dependencies) getChapter(ctx context.Context, req *mcp.CallToolRequest, 
 	if strings.TrimSpace(input.Chapter) == "" {
 		return nil, app.ToolResponse[GetChapterData]{}, app.NewError(app.ErrInvalidArgument, "chapter is required", true, "pass the exact chapter title")
 	}
-	d.Logger.Info("stage0 get_chapter called", "book_id", input.BookID, "chapter", input.Chapter)
-	return nil, app.Planned("get_chapter is registered; chapter storage and lookup are implemented in Stage 1.", GetChapterData{
-		NextStage: "Stage 1: chapter-aware parsing and persistent chapter records",
+	bookID, err := d.Store.ResolveBookID(input.BookID)
+	if err != nil {
+		return nil, app.ToolResponse[GetChapterData]{}, err
+	}
+	chapter, err := d.Store.GetChapter(bookID, input.Chapter)
+	if err != nil {
+		return nil, app.ToolResponse[GetChapterData]{}, err
+	}
+	d.Logger.Info("chapter loaded", "book_id", bookID, "chapter", chapter.Title)
+	return nil, app.OK("chapter loaded", GetChapterData{
+		BookID:   bookID,
+		Chapter:  chapter.Title,
+		Order:    chapter.Order,
+		Text:     chapter.Text,
+		ChunkIDs: chapter.ChunkIDs,
 	}), nil
 }

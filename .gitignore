@@ -1,6 +1,7 @@
 .mcp-rag/
 .agents/
 .gocache/
+.idea/
 bin/
 *.exe
 *.test
