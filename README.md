@@ -55,7 +55,7 @@ flowchart LR
 
 ## 3. 阶段化实现计划
 
-Agent 编排的详细设计见 [docs/EINO_AGENT_GRAPH.md](docs/EINO_AGENT_GRAPH.md)。GraphRAG 的落地方案见 [docs/GRAPHRAG_DESIGN.md](docs/GRAPHRAG_DESIGN.md)。阶段 0 的实现说明见 [docs/STAGE0_IMPLEMENTATION.md](docs/STAGE0_IMPLEMENTATION.md)，阶段 1 的实现说明见 [docs/STAGE1_IMPLEMENTATION.md](docs/STAGE1_IMPLEMENTATION.md)。
+Agent 编排的详细设计见 [docs/EINO_AGENT_GRAPH.md](docs/EINO_AGENT_GRAPH.md)。GraphRAG 的落地方案见 [docs/GRAPHRAG_DESIGN.md](docs/GRAPHRAG_DESIGN.md)。阶段 0 的实现说明见 [docs/STAGE0_IMPLEMENTATION.md](docs/STAGE0_IMPLEMENTATION.md)，阶段 1 的实现说明见 [docs/STAGE1_IMPLEMENTATION.md](docs/STAGE1_IMPLEMENTATION.md)，阶段 2 的实现说明见 [docs/STAGE2_IMPLEMENTATION.md](docs/STAGE2_IMPLEMENTATION.md)。
 
 ### 阶段 0：项目骨架与技术定型
 
@@ -404,7 +404,7 @@ Claude Desktop 或 Cursor MCP 配置示例：
 }
 ```
 
-当前 Stage 1 版本已使用官方 MCP Go SDK 注册 `load_book`、`list_books`、`search_book`、`get_chapter`。其中 `load_book` 已支持 TXT/Markdown/EPUB 导入、章节识别和分块，`get_chapter` 已支持读取章节原文；检索和 Eino Graph 执行会在后续阶段补齐。
+当前 Stage 2 版本已使用官方 MCP Go SDK 注册 `load_book`、`list_books`、`search_book`、`get_chapter`。其中 `load_book` 已支持 TXT/Markdown/EPUB 导入、章节识别和分块，`get_chapter` 已支持读取章节原文，`search_book` 已支持 BM25 检索和带引用的抽取式回答；Eino Graph 和 LLM 生成会在后续阶段补齐。
 
 ## 9. 参考
 

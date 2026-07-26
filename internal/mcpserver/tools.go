@@ -8,6 +8,7 @@ import (
 
 	"mcp-rag/internal/app"
 	"mcp-rag/internal/ingest"
+	"mcp-rag/internal/retrieval"
 	"mcp-rag/internal/storage"
 )
 
@@ -39,7 +40,15 @@ type SearchBookInput struct {
 }
 
 type SearchBookData struct {
-	RequiredGraph string `json:"required_graph" jsonschema:"planned Eino graph path"`
+	BookID string           `json:"book_id" jsonschema:"searched book id"`
+	Answer retrieval.Answer `json:"answer" jsonschema:"grounded answer with citations"`
+	Trace  SearchTrace      `json:"trace" jsonschema:"retrieval trace"`
+}
+
+type SearchTrace struct {
+	Source         string `json:"source" jsonschema:"retrieval source"`
+	TopK           int    `json:"top_k" jsonschema:"requested top k"`
+	RetrievedCount int    `json:"retrieved_count" jsonschema:"number of retrieved chunks"`
 }
 
 type GetChapterInput struct {
@@ -68,7 +77,7 @@ func registerTools(server *mcp.Server, deps Dependencies) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "search_book",
-		Description: "Stage 0 registered tool: answer questions through the Eino RAG graph in later stages.",
+		Description: "Search the selected book with BM25 and return an extractive answer with citations.",
 	}, deps.searchBook)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -117,12 +126,30 @@ func (d Dependencies) searchBook(ctx context.Context, req *mcp.CallToolRequest, 
 	if strings.TrimSpace(input.Query) == "" {
 		return nil, app.ToolResponse[SearchBookData]{}, app.NewError(app.ErrInvalidArgument, "query is required", true, "pass a natural-language question")
 	}
-	if input.TopK == 0 {
+	if input.TopK <= 0 {
 		input.TopK = 5
 	}
-	d.Logger.Info("stage0 search_book called", "book_id", input.BookID, "top_k", input.TopK)
-	return nil, app.Planned("search_book is registered; Eino RAG graph execution begins in Stage 3 after Stage 1-2 ingest and retrieval.", SearchBookData{
-		RequiredGraph: "InputNormalize -> BookResolve -> Retrieval -> Rerank -> PromptBuild -> LLMGenerate -> SelfCheck -> FormatResult",
+	if input.TopK > 20 {
+		input.TopK = 20
+	}
+	bookID, err := d.Store.ResolveBookID(input.BookID)
+	if err != nil {
+		return nil, app.ToolResponse[SearchBookData]{}, err
+	}
+
+	docs := d.Store.RetrievalDocuments(bookID)
+	hits := retrieval.NewBM25().Search(docs, input.Query, input.TopK)
+	answer := retrieval.BuildExtractiveAnswer(input.Query, hits)
+
+	d.Logger.Info("book searched", "book_id", bookID, "top_k", input.TopK, "hits", len(hits))
+	return nil, app.OK("book searched", SearchBookData{
+		BookID: bookID,
+		Answer: answer,
+		Trace: SearchTrace{
+			Source:         "bm25",
+			TopK:           input.TopK,
+			RetrievedCount: len(hits),
+		},
 	}), nil
 }
 

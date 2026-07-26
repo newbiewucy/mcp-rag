@@ -86,6 +86,75 @@ func TestLoadBookAndGetChapterThroughMCP(t *testing.T) {
 	}
 }
 
+func TestSearchBookReturnsCitationsThroughMCP(t *testing.T) {
+	ctx, clientSession, cleanup := connectTestServer(t)
+	defer cleanup()
+
+	bookPath := filepath.Join(t.TempDir(), "rag.md")
+	content := "# 第一章 RAG\nRAG 使用外部证据回答问题。\n\n# 第二章 图谱\n知识图谱表达实体关系。"
+	if err := os.WriteFile(bookPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("write test book: %v", err)
+	}
+	bookID := loadTestBook(t, ctx, clientSession, bookPath)
+
+	searchResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "search_book",
+		Arguments: map[string]any{
+			"book_id": bookID,
+			"query":   "实体关系 图谱",
+			"top_k":   3,
+		},
+	})
+	if err != nil {
+		t.Fatalf("search_book: %v", err)
+	}
+	var search struct {
+		Data SearchBookData `json:"data"`
+	}
+	mustStructuredContent(t, searchResult.StructuredContent, &search)
+	if search.Data.BookID != bookID {
+		t.Fatalf("unexpected book id: %q", search.Data.BookID)
+	}
+	if len(search.Data.Answer.Citations) == 0 {
+		t.Fatalf("expected citations: %+v", search.Data.Answer)
+	}
+	if search.Data.Answer.Citations[0].Chapter != "第二章 图谱" {
+		t.Fatalf("unexpected top citation: %+v", search.Data.Answer.Citations[0])
+	}
+}
+
+func TestSearchBookWithoutEvidenceRefusesAnswerThroughMCP(t *testing.T) {
+	ctx, clientSession, cleanup := connectTestServer(t)
+	defer cleanup()
+
+	bookPath := filepath.Join(t.TempDir(), "rag.md")
+	if err := os.WriteFile(bookPath, []byte("# 第一章\n只有 RAG 内容。"), 0o644); err != nil {
+		t.Fatalf("write test book: %v", err)
+	}
+	bookID := loadTestBook(t, ctx, clientSession, bookPath)
+
+	searchResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "search_book",
+		Arguments: map[string]any{
+			"book_id": bookID,
+			"query":   "完全不存在的量子香蕉",
+		},
+	})
+	if err != nil {
+		t.Fatalf("search_book: %v", err)
+	}
+	var search struct {
+		Data SearchBookData `json:"data"`
+	}
+	mustStructuredContent(t, searchResult.StructuredContent, &search)
+	if len(search.Data.Answer.Citations) != 0 {
+		t.Fatalf("expected no citations: %+v", search.Data.Answer.Citations)
+	}
+	if search.Data.Trace.RetrievedCount != 0 {
+		t.Fatalf("expected empty retrieval trace: %+v", search.Data.Trace)
+	}
+}
+
 func connectTestServer(t *testing.T) (context.Context, *mcp.ClientSession, func()) {
 	t.Helper()
 
@@ -120,6 +189,29 @@ func connectTestServer(t *testing.T) (context.Context, *mcp.ClientSession, func(
 		clientSession.Close()
 		serverSession.Close()
 	}
+}
+
+func loadTestBook(t *testing.T, ctx context.Context, clientSession *mcp.ClientSession, path string) string {
+	t.Helper()
+
+	loadResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "load_book",
+		Arguments: map[string]any{
+			"path":  path,
+			"title": filepath.Base(path),
+		},
+	})
+	if err != nil {
+		t.Fatalf("load_book: %v", err)
+	}
+	var load struct {
+		Data LoadBookData `json:"data"`
+	}
+	mustStructuredContent(t, loadResult.StructuredContent, &load)
+	if load.Data.BookID == "" {
+		t.Fatalf("missing book id: %+v", load.Data)
+	}
+	return load.Data.BookID
 }
 
 func mustStructuredContent(t *testing.T, content any, out any) {

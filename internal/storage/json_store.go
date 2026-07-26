@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mcp-rag/internal/ingest"
+	"mcp-rag/internal/retrieval"
 )
 
 type BookMeta struct {
@@ -193,6 +194,28 @@ func (s *JSONStore) ListChunks(bookID string) []ChunkRecord {
 		}
 	}
 	return chunks
+}
+
+func (s *JSONStore) RetrievalDocuments(bookID string) []retrieval.Document {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	docs := make([]retrieval.Document, 0)
+	for _, chunk := range s.data.Chunks {
+		if chunk.BookID != bookID {
+			continue
+		}
+		docs = append(docs, retrieval.Document{
+			ID:           chunk.ID,
+			BookID:       chunk.BookID,
+			ChapterID:    chunk.ChapterID,
+			ChapterTitle: chunk.ChapterTitle,
+			Index:        chunk.Index,
+			Text:         chunk.Text,
+			TokenSize:    chunk.TokenSize,
+		})
+	}
+	return docs
 }
 
 func (s *JSONStore) findBookLocked(bookID string) (BookMeta, bool) {

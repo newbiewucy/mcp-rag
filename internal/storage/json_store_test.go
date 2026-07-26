@@ -63,3 +63,39 @@ func TestJSONStoreRequiresExplicitBookWhenMultipleBooksExist(t *testing.T) {
 		t.Fatal("expected book_id requirement")
 	}
 }
+
+func TestRetrievalDocumentsAreScopedByBookID(t *testing.T) {
+	store, err := OpenJSONStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+
+	first, err := store.AddDocument(ingest.Document{
+		Title:    "第一本",
+		Format:   "md",
+		Path:     "C:/books/first.md",
+		Chapters: []ingest.Chapter{{Title: "全文", Order: 1, Text: "苹果 检索"}},
+	}, false)
+	if err != nil {
+		t.Fatalf("add first: %v", err)
+	}
+	_, err = store.AddDocument(ingest.Document{
+		Title:    "第二本",
+		Format:   "md",
+		Path:     "C:/books/second.md",
+		Chapters: []ingest.Chapter{{Title: "全文", Order: 1, Text: "香蕉 图谱"}},
+	}, false)
+	if err != nil {
+		t.Fatalf("add second: %v", err)
+	}
+
+	docs := store.RetrievalDocuments(first.Book.ID)
+	if len(docs) == 0 {
+		t.Fatal("expected scoped docs")
+	}
+	for _, doc := range docs {
+		if doc.BookID != first.Book.ID {
+			t.Fatalf("cross-book document leaked: %+v", doc)
+		}
+	}
+}
