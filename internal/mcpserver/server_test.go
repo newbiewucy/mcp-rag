@@ -121,6 +121,12 @@ func TestSearchBookReturnsCitationsThroughMCP(t *testing.T) {
 	if search.Data.Answer.Citations[0].Chapter != "第二章 图谱" {
 		t.Fatalf("unexpected top citation: %+v", search.Data.Answer.Citations[0])
 	}
+	if !search.Data.SelfCheck.Passed {
+		t.Fatalf("expected self check to pass: %+v", search.Data.SelfCheck)
+	}
+	if len(search.Data.Trace.Nodes) == 0 {
+		t.Fatalf("expected graph node trace: %+v", search.Data.Trace)
+	}
 }
 
 func TestSearchBookWithoutEvidenceRefusesAnswerThroughMCP(t *testing.T) {
@@ -152,6 +158,9 @@ func TestSearchBookWithoutEvidenceRefusesAnswerThroughMCP(t *testing.T) {
 	}
 	if search.Data.Trace.RetrievedCount != 0 {
 		t.Fatalf("expected empty retrieval trace: %+v", search.Data.Trace)
+	}
+	if !search.Data.SelfCheck.Passed {
+		t.Fatalf("safe refusal should pass self check: %+v", search.Data.SelfCheck)
 	}
 }
 

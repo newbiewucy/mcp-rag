@@ -149,6 +149,17 @@ func (s *JSONStore) ListBooks() []BookMeta {
 	return books
 }
 
+func (s *JSONStore) GetBook(bookID string) (BookMeta, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	book, ok := s.findBookLocked(strings.TrimSpace(bookID))
+	if !ok {
+		return BookMeta{}, fmt.Errorf("book %q not found", bookID)
+	}
+	return book, nil
+}
+
 func (s *JSONStore) ResolveBookID(bookID string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

@@ -6,9 +6,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"mcp-rag/internal/agent"
 	"mcp-rag/internal/app"
 	"mcp-rag/internal/ingest"
-	"mcp-rag/internal/retrieval"
 	"mcp-rag/internal/storage"
 )
 
@@ -39,17 +39,7 @@ type SearchBookInput struct {
 	TopK   int    `json:"top_k,omitempty" jsonschema:"number of evidence chunks to retrieve"`
 }
 
-type SearchBookData struct {
-	BookID string           `json:"book_id" jsonschema:"searched book id"`
-	Answer retrieval.Answer `json:"answer" jsonschema:"grounded answer with citations"`
-	Trace  SearchTrace      `json:"trace" jsonschema:"retrieval trace"`
-}
-
-type SearchTrace struct {
-	Source         string `json:"source" jsonschema:"retrieval source"`
-	TopK           int    `json:"top_k" jsonschema:"requested top k"`
-	RetrievedCount int    `json:"retrieved_count" jsonschema:"number of retrieved chunks"`
-}
+type SearchBookData = agent.SearchResult
 
 type GetChapterInput struct {
 	BookID  string `json:"book_id,omitempty" jsonschema:"required when multiple books exist"`
@@ -132,25 +122,21 @@ func (d Dependencies) searchBook(ctx context.Context, req *mcp.CallToolRequest, 
 	if input.TopK > 20 {
 		input.TopK = 20
 	}
-	bookID, err := d.Store.ResolveBookID(input.BookID)
+	graph, err := agent.NewSearchGraph(ctx, d.Store)
+	if err != nil {
+		return nil, app.ToolResponse[SearchBookData]{}, err
+	}
+	result, err := graph.Run(ctx, agent.SearchInput{
+		BookID: input.BookID,
+		Query:  input.Query,
+		TopK:   input.TopK,
+	})
 	if err != nil {
 		return nil, app.ToolResponse[SearchBookData]{}, err
 	}
 
-	docs := d.Store.RetrievalDocuments(bookID)
-	hits := retrieval.NewBM25().Search(docs, input.Query, input.TopK)
-	answer := retrieval.BuildExtractiveAnswer(input.Query, hits)
-
-	d.Logger.Info("book searched", "book_id", bookID, "top_k", input.TopK, "hits", len(hits))
-	return nil, app.OK("book searched", SearchBookData{
-		BookID: bookID,
-		Answer: answer,
-		Trace: SearchTrace{
-			Source:         "bm25",
-			TopK:           input.TopK,
-			RetrievedCount: len(hits),
-		},
-	}), nil
+	d.Logger.Info("book searched through agent graph", "book_id", result.BookID, "top_k", result.Trace.TopK, "hits", result.Trace.RetrievedCount)
+	return nil, app.OK("book searched through agent graph", result), nil
 }
 
 func (d Dependencies) getChapter(ctx context.Context, req *mcp.CallToolRequest, input GetChapterInput) (*mcp.CallToolResult, app.ToolResponse[GetChapterData], error) {
