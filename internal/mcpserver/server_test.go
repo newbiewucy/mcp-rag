@@ -7,14 +7,33 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"mcp-rag/internal/config"
+	"mcp-rag/internal/llm"
 	"mcp-rag/internal/storage"
 )
+
+type promptAwareLLM struct{}
+
+func (promptAwareLLM) Generate(_ context.Context, request llm.Request) (llm.Response, error) {
+	pattern := regexp.MustCompile(`E1 \[([^ ]+)`)
+	for _, message := range request.Messages {
+		match := pattern.FindStringSubmatch(message.Content)
+		if len(match) == 2 {
+			return llm.Response{
+				Content:  `{"conclusion":"API 生成答案","reasoning":["基于检索证据"],"citation_ids":["` + match[1] + `"]}`,
+				Model:    "mcp-test-model",
+				Provider: llm.ProviderOpenAIResponses,
+			}, nil
+		}
+	}
+	return llm.Response{}, io.EOF
+}
 
 func TestServerListsStage0Tools(t *testing.T) {
 	ctx, clientSession, cleanup := connectTestServer(t)
@@ -164,7 +183,72 @@ func TestSearchBookWithoutEvidenceRefusesAnswerThroughMCP(t *testing.T) {
 	}
 }
 
+func TestSearchBookUsesInjectedAPILLMThroughMCP(t *testing.T) {
+	ctx, clientSession, cleanup := connectTestServerWithLLM(t, promptAwareLLM{})
+	defer cleanup()
+
+	bookPath := filepath.Join(t.TempDir(), "api.md")
+	if err := os.WriteFile(bookPath, []byte("# 第一章\nRAG 使用证据回答问题。"), 0o644); err != nil {
+		t.Fatalf("write test book: %v", err)
+	}
+	bookID := loadTestBook(t, ctx, clientSession, bookPath)
+	searchResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "search_book",
+		Arguments: map[string]any{
+			"book_id": bookID,
+			"query":   "RAG 如何回答问题？",
+		},
+	})
+	if err != nil {
+		t.Fatalf("search_book: %v", err)
+	}
+	var search struct {
+		Data SearchBookData `json:"data"`
+	}
+	mustStructuredContent(t, searchResult.StructuredContent, &search)
+	if search.Data.Answer.Conclusion != "API 生成答案" || search.Data.Trace.GenerationMode != "api" {
+		t.Fatalf("unexpected API result: %+v", search.Data)
+	}
+}
+
+func TestSearchBookRestoresBookFromSessionThroughMCP(t *testing.T) {
+	ctx, clientSession, cleanup := connectTestServer(t)
+	defer cleanup()
+
+	firstPath := filepath.Join(t.TempDir(), "first.md")
+	secondPath := filepath.Join(t.TempDir(), "second.md")
+	if err := os.WriteFile(firstPath, []byte("# 第一章\n苹果属于第一本书。"), 0o644); err != nil {
+		t.Fatalf("write first book: %v", err)
+	}
+	if err := os.WriteFile(secondPath, []byte("# 第一章\n香蕉属于第二本书。"), 0o644); err != nil {
+		t.Fatalf("write second book: %v", err)
+	}
+	firstBookID := loadTestBook(t, ctx, clientSession, firstPath)
+	_ = loadTestBook(t, ctx, clientSession, secondPath)
+
+	for index, arguments := range []map[string]any{
+		{"session_id": "mcp-session", "book_id": firstBookID, "query": "什么是苹果？"},
+		{"session_id": "mcp-session", "query": "什么是苹果？"},
+	} {
+		result, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "search_book", Arguments: arguments})
+		if err != nil {
+			t.Fatalf("search %d: %v", index+1, err)
+		}
+		var search struct {
+			Data SearchBookData `json:"data"`
+		}
+		mustStructuredContent(t, result.StructuredContent, &search)
+		if search.Data.BookID != firstBookID || search.Data.Trace.SessionID != "mcp-session" {
+			t.Fatalf("session search %d selected wrong book: %+v", index+1, search.Data)
+		}
+	}
+}
+
 func connectTestServer(t *testing.T) (context.Context, *mcp.ClientSession, func()) {
+	return connectTestServerWithLLM(t, nil)
+}
+
+func connectTestServerWithLLM(t *testing.T, llmClient llm.Client) (context.Context, *mcp.ClientSession, func()) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -180,7 +264,7 @@ func connectTestServer(t *testing.T) (context.Context, *mcp.ClientSession, func(
 		LogLevel:      slog.LevelInfo,
 	}
 
-	server := New(cfg, store, logger)
+	server := NewWithLLM(cfg, store, llmClient, logger)
 	client := mcp.NewClient(&mcp.Implementation{Name: "stage-test-client", Version: "test"}, nil)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 

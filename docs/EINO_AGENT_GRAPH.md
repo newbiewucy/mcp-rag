@@ -2,6 +2,8 @@
 
 本文档单独定义 `mcp-rag` 的 Eino Agent Graph 编排方案。目标是采用接近业界生产级 RAG Agent 的做法：确定性流程优先、证据优先、可观测、可降级、可测试，而不是把关键路径交给 LLM 自由发挥。
 
+> 实现状态：本文定义的顶层条件 Graph、三类检索路由、证据分支和一次修复环已经落地。Vector、reranker、Neo4j 通过可插拔接口预留，未配置时会在 trace 中明确降级到 BM25；详见 [STAGE3_IMPLEMENTATION.md](STAGE3_IMPLEMENTATION.md)。
+
 ## 1. 设计结论
 
 本项目不建议做“完全开放式 Agent”。GraphRAG 的专项落地方案见 [GRAPHRAG_DESIGN.md](GRAPHRAG_DESIGN.md)。最优方案是：
@@ -16,7 +18,7 @@
 
 - 书籍知识库问答的核心不是“让模型自主探索”，而是“让模型基于证据可靠回答”。
 - 面试和工程交付都更看重可复现、可调试、可解释。
-- Graph 化流程便于替换 BM25、Milvus、reranker、Ollama、Neo4j，而不影响 MCP 入口。
+- Graph 化流程便于替换 BM25、Milvus、reranker、远程 LLM API、Neo4j，而不影响 MCP 入口。
 
 ## 2. 总体流程
 
@@ -337,7 +339,7 @@ Prompt 组成：
 
 ### 4.11 LLMAnswerNode
 
-目标：调用 Ollama 或其他 LLM 生成结构化草稿。
+目标：调用 OpenAI Responses API 或 OpenAI 兼容 API 生成结构化草稿。
 
 推荐输出格式：
 
@@ -476,7 +478,7 @@ Prompt 组成：
 | --- | --- | --- |
 | 主问答流程 | Graph / Workflow | 固定、可观测、可测试 |
 | 检索器 | Tool / Retriever Component | BM25、Milvus、Graph 查询 |
-| LLM 调用 | ChatModel Component | Ollama 适配 |
+| LLM 调用 | `llm.Client` | Responses API / 兼容 Chat API |
 | Prompt | PromptTemplate | 系统、任务、自检模板 |
 | 上下文 | State | book_id、证据、答案、trace |
 | 分支 | Branch / Conditional Edge | 意图路由和修复路由 |
@@ -535,7 +537,7 @@ func (h *SearchBookHandler) Call(ctx context.Context, args SearchBookArgs) (Sear
 | Milvus 不可用 | 降级 BM25 | 正常回答，trace 标记 degraded |
 | BM25 无结果 | 尝试向量检索 | 正常或证据不足 |
 | reranker 不可用 | 使用融合分数 | 正常回答，trace 标记 degraded |
-| Ollama 不可用 | 返回证据摘要 | `LLM_UNAVAILABLE` 或抽取式答案 |
+| LLM API 不可用 | 未配置时返回证据摘要；调用失败时报错 | `LLM_UNAVAILABLE` 或抽取式答案 |
 | SelfCheck 失败 | 修复一次 | 成功或安全降级 |
 | Neo4j 不可用 | 降级文本 RAG | 正常回答，trace 标记 graph_unavailable |
 
@@ -616,7 +618,7 @@ InputNormalize -> BookResolve -> BM25Retrieve -> EvidenceFilter -> ExtractiveAns
 
 - 即使还没接 LLM，也能先跑通 Eino Graph。
 
-### Step 3：接入 PromptBuild 和 Ollama LLMAnswer
+### Step 3：接入 PromptBuild 和远程 API LLMAnswer
 
 效果：
 

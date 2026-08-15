@@ -35,7 +35,7 @@ flowchart LR
     RAG --> Rerank["重排与过滤"]
     Graph --> Merge["证据融合"]
     Rerank --> Merge
-    Merge --> LLM["Ollama LLM 推理"]
+    Merge --> LLM["远程 LLM API 推理"]
     LLM --> Check["Self-RAG 自检"]
     Check --> Result["结构化 MCP 返回"]
 
@@ -55,7 +55,7 @@ flowchart LR
 
 ## 3. 阶段化实现计划
 
-Agent 编排的详细设计见 [docs/EINO_AGENT_GRAPH.md](docs/EINO_AGENT_GRAPH.md)。GraphRAG 的落地方案见 [docs/GRAPHRAG_DESIGN.md](docs/GRAPHRAG_DESIGN.md)。阶段 0 的实现说明见 [docs/STAGE0_IMPLEMENTATION.md](docs/STAGE0_IMPLEMENTATION.md)，阶段 1 的实现说明见 [docs/STAGE1_IMPLEMENTATION.md](docs/STAGE1_IMPLEMENTATION.md)，阶段 2 的实现说明见 [docs/STAGE2_IMPLEMENTATION.md](docs/STAGE2_IMPLEMENTATION.md)，阶段 3 的实现说明见 [docs/STAGE3_IMPLEMENTATION.md](docs/STAGE3_IMPLEMENTATION.md)。
+Agent 编排的详细设计见 [docs/EINO_AGENT_GRAPH.md](docs/EINO_AGENT_GRAPH.md)。GraphRAG 的落地方案见 [docs/GRAPHRAG_DESIGN.md](docs/GRAPHRAG_DESIGN.md)。阶段 0-4 的实现状态分别见 `docs/STAGE*_IMPLEMENTATION.md`。
 
 ### 阶段 0：项目骨架与技术定型
 
@@ -149,7 +149,10 @@ Agent 编排的详细设计见 [docs/EINO_AGENT_GRAPH.md](docs/EINO_AGENT_GRAPH.
   - `ChapterTool`
   - `BookMetaTool`
 - 构建基础 Graph：
-  - `InputNormalize -> Retrieval -> PromptBuild -> LLMGenerate -> SelfCheck -> FormatMCPResult`
+  - `InputNormalize -> SessionLoad -> BookResolve -> IntentRoute`
+  - `Text/Graph/Hybrid -> EvidenceMerge -> EvidenceFilter`
+  - `PromptBuild -> LLMGenerate -> CitationVerify -> SelfCheck`
+  - SelfCheck 失败时最多修复一次，超限进入 SafeFallback。
 - Prompt 模板分三类：
   - 系统约束：只基于书籍原文回答。
   - 任务提示：要求分步推理和引用。
@@ -158,27 +161,28 @@ Agent 编排的详细设计见 [docs/EINO_AGENT_GRAPH.md](docs/EINO_AGENT_GRAPH.
 交付物：
 
 - `search_book` 内部走 Eino Graph。
+- Text、Graph、Hybrid 使用真实 Eino 条件分支。
+- Vector、reranker、Neo4j 未配置时在 trace 中明确降级。
 - 日志能显示每个节点耗时和输入输出摘要。
 - 失败时能定位是检索、生成还是自检失败。
 
-### 阶段 4：LLM 与本地私有化
+### 阶段 4：远程 LLM API
 
-目标效果：系统可以调用本地 Ollama 模型生成自然语言答案。
+目标效果：系统通过远程 API 生成受书籍证据约束的自然语言答案，不要求本地部署模型。
 
 技术路径：
 
-- 封装 `LLMClient` 接口。
-- 实现 Ollama 适配器。
-- 推荐默认模型：
-  - 中文问答：Qwen2.5 或 Qwen3 系列本地模型。
-  - 英文技术书：Llama 3 系列或 Qwen coder 类模型。
-- 增加超时、重试、最大上下文长度控制。
-- 对引用内容做 token 预算裁剪。
+- 封装 `llm.Client` 接口。
+- 支持 OpenAI Responses API 和 OpenAI 兼容 Chat Completions API。
+- 通过环境变量配置 API Key、Base URL、模型、超时、重试和输出 token 上限。
+- LLM 输出结构化答案，citation 只能引用当前 evidence 的 chunk ID。
+- 确定性引用校验通过后，再执行可配置的 LLM 语义 Self-RAG。
+- API 未配置时降级为原有抽取式答案；API 调用失败时返回明确错误。
 
 交付物：
 
-- 无外部 API 依赖。
-- 模型不可用时返回清晰 MCP 错误。
+- 不需要安装或运行本地模型。
+- API 不可用或响应不合法时返回清晰 MCP 错误。
 - 回答中每个关键结论都能落到 citation。
 
 ### 阶段 5：工程化存储与缓存
@@ -334,6 +338,7 @@ mcp-rag/
 
 ```json
 {
+  "session_id": "session_optional",
   "book_id": "book_abc123",
   "query": "GraphRAG 相比向量检索解决了什么问题？",
   "top_k": 5
@@ -378,7 +383,7 @@ mcp-rag/
 - Go 原生 BM25 检索。
 - JSON 本地持久化。
 
-它用于验证协议和核心 RAG 闭环。正式版本应按上面的阶段计划逐步替换为 Eino、SQLite、Milvus、Ollama 和可选 Neo4j。
+它用于验证协议和核心 RAG 闭环。当前已接入 Eino 和远程 LLM API；后续工程版将继续引入 SQLite、Milvus、Redis 和可选 Neo4j。
 
 ## 8. 本地运行
 
@@ -404,7 +409,7 @@ Claude Desktop 或 Cursor MCP 配置示例：
 }
 ```
 
-当前 Stage 3 版本已使用官方 MCP Go SDK 注册 `load_book`、`list_books`、`search_book`、`get_chapter`。其中 `load_book` 已支持 TXT/Markdown/EPUB 导入、章节识别和分块，`get_chapter` 已支持读取章节原文，`search_book` 已通过 Eino Graph 执行 BM25 检索、Prompt 构建、引用校验和 Self-RAG 硬自检；LLM 生成会在后续阶段补齐。
+当前 Stage 4 版本已使用官方 MCP Go SDK 注册 `load_book`、`list_books`、`search_book`、`get_chapter`。`search_book` 通过 Eino Graph 执行 BM25 检索、远程 API 生成、确定性引用校验和可选语义 Self-RAG；未配置 API 时自动降级为抽取式回答。配置方法见 [阶段 4 实现说明](docs/STAGE4_IMPLEMENTATION.md)。
 
 ## 9. 参考
 

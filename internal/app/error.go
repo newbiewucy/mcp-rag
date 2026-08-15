@@ -5,11 +5,14 @@ import "fmt"
 type ErrorCode string
 
 const (
-	ErrInvalidArgument ErrorCode = "INVALID_ARGUMENT"
-	ErrBookRequired    ErrorCode = "BOOK_REQUIRED"
-	ErrBookNotFound    ErrorCode = "BOOK_NOT_FOUND"
-	ErrNotImplemented  ErrorCode = "NOT_IMPLEMENTED"
-	ErrInternal        ErrorCode = "INTERNAL"
+	ErrInvalidArgument  ErrorCode = "INVALID_ARGUMENT"
+	ErrBookRequired     ErrorCode = "BOOK_REQUIRED"
+	ErrBookNotFound     ErrorCode = "BOOK_NOT_FOUND"
+	ErrBookNotIndexed   ErrorCode = "BOOK_NOT_INDEXED"
+	ErrNotImplemented   ErrorCode = "NOT_IMPLEMENTED"
+	ErrLLMUnavailable   ErrorCode = "LLM_UNAVAILABLE"
+	ErrLLMInvalidOutput ErrorCode = "LLM_INVALID_OUTPUT"
+	ErrInternal         ErrorCode = "INTERNAL"
 )
 
 type Error struct {

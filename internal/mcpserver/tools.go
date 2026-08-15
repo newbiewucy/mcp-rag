@@ -34,9 +34,10 @@ type ListBooksData struct {
 }
 
 type SearchBookInput struct {
-	BookID string `json:"book_id,omitempty" jsonschema:"required when multiple books exist"`
-	Query  string `json:"query" jsonschema:"question to answer using the selected book"`
-	TopK   int    `json:"top_k,omitempty" jsonschema:"number of evidence chunks to retrieve"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"optional search session id"`
+	BookID    string `json:"book_id,omitempty" jsonschema:"required when multiple books exist"`
+	Query     string `json:"query" jsonschema:"question to answer using the selected book"`
+	TopK      int    `json:"top_k,omitempty" jsonschema:"number of evidence chunks to retrieve"`
 }
 
 type SearchBookData = agent.SearchResult
@@ -122,20 +123,39 @@ func (d Dependencies) searchBook(ctx context.Context, req *mcp.CallToolRequest, 
 	if input.TopK > 20 {
 		input.TopK = 20
 	}
-	graph, err := agent.NewSearchGraph(ctx, d.Store)
+	graph, err := agent.NewSearchGraphWithOptions(ctx, d.Store, agent.SearchGraphOptions{
+		LLMClient:         d.LLM,
+		SessionStore:      d.Sessions,
+		SemanticSelfCheck: d.Config.LLMSelfCheck,
+		MaxEvidenceChars:  d.Config.LLMMaxEvidenceChars,
+	})
 	if err != nil {
 		return nil, app.ToolResponse[SearchBookData]{}, err
 	}
 	result, err := graph.Run(ctx, agent.SearchInput{
-		BookID: input.BookID,
-		Query:  input.Query,
-		TopK:   input.TopK,
+		SessionID: input.SessionID,
+		BookID:    input.BookID,
+		Query:     input.Query,
+		TopK:      input.TopK,
 	})
 	if err != nil {
 		return nil, app.ToolResponse[SearchBookData]{}, err
 	}
 
-	d.Logger.Info("book searched through agent graph", "book_id", result.BookID, "top_k", result.Trace.TopK, "hits", result.Trace.RetrievedCount)
+	d.Logger.Info("book searched through agent graph",
+		"request_id", result.Trace.RequestID,
+		"session_id", result.Trace.SessionID,
+		"book_id", result.BookID,
+		"intent", result.Trace.Intent,
+		"route", result.Trace.Route,
+		"top_k", result.Trace.TopK,
+		"hits", result.Trace.RetrievedCount,
+		"retry_count", result.Trace.RetryCount,
+		"degradations", result.Trace.Degradations,
+		"generation_mode", result.Trace.GenerationMode,
+		"model", result.Trace.Model,
+		"duration_ms", result.Trace.DurationMS,
+	)
 	return nil, app.OK("book searched through agent graph", result), nil
 }
 

@@ -1,6 +1,6 @@
 server:
   name: mcp-rag
-  version: 0.1.0-stage0
+  version: 0.4.0-stage4-api
   transport: stdio
 
 storage:
@@ -10,9 +10,23 @@ storage:
 logging:
   level: info
 
+# 当前程序通过同名 MCP_RAG_* 环境变量加载配置；此 YAML 用于展示推荐值。
+llm:
+  enabled: true
+  provider: openai_responses # 或 openai_compatible
+  base_url: https://api.openai.com/v1
+  api_key_env: MCP_RAG_LLM_API_KEY
+  model: gpt-5.4-mini
+  timeout_seconds: 30
+  max_evidence_chars: 12000
+  max_output_tokens: 1200
+  max_retries: 1
+  semantic_self_check: true
+
 technical_decisions:
   mcp_sdk: github.com/modelcontextprotocol/go-sdk
   mcp_transport: stdio
   agent_orchestration: Eino Graph / Workflow
+  llm_runtime: remote API
   metadata_stage0: local JSON file
   metadata_target: SQLite

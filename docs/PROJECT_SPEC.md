@@ -6,7 +6,7 @@
 
 `mcp-rag` 是一个全 Go 单体服务，通过 MCP 协议对外提供书籍知识库工具。内部使用 Eino 编排 Agent、RAG、Self-RAG 和可选 GraphRAG 流程。
 
-阶段 0 的实现状态见 [STAGE0_IMPLEMENTATION.md](STAGE0_IMPLEMENTATION.md)，阶段 1 的实现状态见 [STAGE1_IMPLEMENTATION.md](STAGE1_IMPLEMENTATION.md)，阶段 2 的实现状态见 [STAGE2_IMPLEMENTATION.md](STAGE2_IMPLEMENTATION.md)，阶段 3 的实现状态见 [STAGE3_IMPLEMENTATION.md](STAGE3_IMPLEMENTATION.md)。
+阶段 0-4 的实现状态分别见 `STAGE0_IMPLEMENTATION.md` 至 `STAGE4_IMPLEMENTATION.md`。
 
 核心原则：
 
@@ -26,7 +26,7 @@
 | Agent 编排 | Eino | Graph、Tool、State、Prompt |
 | 元数据 | SQLite | 书籍、章节、chunk、任务状态 |
 | 检索基线 | BM25 | 关键词召回和调试基准 |
-| LLM | Ollama | 本地私有化生成 |
+| LLM | OpenAI Responses API / OpenAI 兼容 API | 远程生成与语义自检 |
 | 日志 | slog 或 zap | 结构化日志 |
 | 配置 | Viper 或 envconfig | 配置加载 |
 
@@ -48,7 +48,7 @@ internal/agent/      Eino Graph、State、Prompt、Agent Tool 编排
 internal/mcpserver/  MCP SDK 适配、工具注册、协议错误
 internal/ingest/     书籍解析、章节识别、文本分块
 internal/retrieval/  BM25、向量检索、融合、重排
-internal/llm/        Ollama 与模型接口
+internal/llm/        远程 API 客户端与模型接口
 internal/storage/    SQLite、Milvus、Redis、Neo4j 存储适配
 internal/graph/      图谱抽取和图查询
 internal/config/     配置结构和加载
@@ -331,7 +331,7 @@ neo4j:
 
 - SQLite migration 测试。
 - Milvus mock 或 integration 测试。
-- Ollama 不可用时的错误测试。
+- LLM API 不可用、超时和非法响应测试。
 - GraphRAG book_id 过滤测试。
 
 ## 14. 验收标准
@@ -348,7 +348,7 @@ MVP 验收：
 
 - 支持 SQLite 持久化。
 - 支持向量检索和 BM25 融合。
-- 支持 Ollama 生成。
+- 支持远程 LLM API 生成。
 - 支持 Self-RAG 自检。
 - 有清晰日志和错误码。
 
@@ -381,7 +381,7 @@ go test ./...
 | M0 | 0.5 天 | MCP 服务骨架可运行 |
 | M1 | 1-2 天 | 书籍导入、分块、元数据 |
 | M2 | 1-2 天 | BM25 检索和引用式回答 |
-| M3 | 2-3 天 | Eino Graph + Ollama + Self-RAG |
+| M3 | 2-3 天 | Eino Graph + 远程 LLM API + Self-RAG |
 | M4 | 2-3 天 | SQLite + Milvus + Redis |
 | M5 | 3-5 天 | Neo4j GraphRAG 增强 |
 
