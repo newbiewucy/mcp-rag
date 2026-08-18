@@ -106,6 +106,7 @@ type GraphTrace struct {
 	Degradations   []string    `json:"degradations" jsonschema:"capabilities that degraded to fallbacks"`
 	GenerationMode string      `json:"generation_mode" jsonschema:"api or extractive fallback"`
 	Model          string      `json:"model,omitempty" jsonschema:"LLM model used for generation"`
+	CacheHit       bool        `json:"cache_hit" jsonschema:"whether the result came from Redis query cache"`
 	DurationMS     int64       `json:"duration_ms" jsonschema:"total graph duration in milliseconds"`
 	Nodes          []NodeTrace `json:"nodes" jsonschema:"ordered node traces"`
 }

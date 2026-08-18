@@ -48,10 +48,57 @@ func TestServerListsStage0Tools(t *testing.T) {
 	for _, tool := range result.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"load_book", "list_books", "search_book", "get_chapter"} {
+	for _, want := range []string{"load_book", "list_books", "search_book", "get_chapter", "delete_book", "list_ingest_jobs", "system_status"} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("tool %q not registered; got %v", want, names)
 		}
+	}
+}
+
+func TestIngestStatusAndDeleteBookThroughMCP(t *testing.T) {
+	ctx, clientSession, cleanup := connectTestServer(t)
+	defer cleanup()
+
+	bookPath := filepath.Join(t.TempDir(), "delete.md")
+	if err := os.WriteFile(bookPath, []byte("# 第一章\n待删除内容。"), 0o644); err != nil {
+		t.Fatalf("write test book: %v", err)
+	}
+	bookID := loadTestBook(t, ctx, clientSession, bookPath)
+
+	jobsResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "list_ingest_jobs", Arguments: map[string]any{"limit": 5}})
+	if err != nil {
+		t.Fatalf("list_ingest_jobs: %v", err)
+	}
+	var jobs struct {
+		Data ListIngestJobsData `json:"data"`
+	}
+	mustStructuredContent(t, jobsResult.StructuredContent, &jobs)
+	if len(jobs.Data.Jobs) != 1 || jobs.Data.Jobs[0].BookID != bookID || jobs.Data.Jobs[0].Status != "indexed" {
+		t.Fatalf("unexpected ingest jobs: %+v", jobs.Data.Jobs)
+	}
+
+	deleteResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "delete_book", Arguments: map[string]any{"book_id": bookID}})
+	if err != nil {
+		t.Fatalf("delete_book: %v", err)
+	}
+	var deleted struct {
+		Data DeleteBookData `json:"data"`
+	}
+	mustStructuredContent(t, deleteResult.StructuredContent, &deleted)
+	if deleted.Data.BookID != bookID || deleted.Data.Status != "deleted" {
+		t.Fatalf("unexpected delete result: %+v", deleted.Data)
+	}
+
+	listResult, err := clientSession.CallTool(ctx, &mcp.CallToolParams{Name: "list_books", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("list_books: %v", err)
+	}
+	var books struct {
+		Data ListBooksData `json:"data"`
+	}
+	mustStructuredContent(t, listResult.StructuredContent, &books)
+	if len(books.Data.Books) != 0 {
+		t.Fatalf("book was not deleted: %+v", books.Data.Books)
 	}
 }
 

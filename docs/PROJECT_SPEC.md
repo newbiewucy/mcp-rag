@@ -6,7 +6,7 @@
 
 `mcp-rag` 是一个全 Go 单体服务，通过 MCP 协议对外提供书籍知识库工具。内部使用 Eino 编排 Agent、RAG、Self-RAG 和可选 GraphRAG 流程。
 
-阶段 0-4 的实现状态分别见 `STAGE0_IMPLEMENTATION.md` 至 `STAGE4_IMPLEMENTATION.md`。
+阶段 0-5 的实现状态分别见 `STAGE0_IMPLEMENTATION.md` 至 `STAGE5_IMPLEMENTATION.md`。
 
 核心原则：
 

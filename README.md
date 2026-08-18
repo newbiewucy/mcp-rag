@@ -374,16 +374,17 @@ mcp-rag/
 
 ## 7. 本仓库当前状态
 
-当前仓库已经包含一个轻量 Go MVP 骨架：
+当前仓库已经包含可持久运行的 Stage 5 工程版主链路：
 
 - MCP stdio JSON-RPC 服务。
-- `load_book`、`list_books`、`search_book`、`get_chapter`。
+- `load_book`、`list_books`、`search_book`、`get_chapter`、`delete_book`、`list_ingest_jobs`、`system_status`。
 - TXT/Markdown/EPUB 基础解析。
 - 章节感知分块。
 - Go 原生 BM25 检索。
-- JSON 本地持久化。
+- SQLite 事务持久化、schema migration 和旧 JSON 自动迁移。
+- 可选 Redis session/查询缓存，并在不可用时降级到内存。
 
-它用于验证协议和核心 RAG 闭环。当前已接入 Eino 和远程 LLM API；后续工程版将继续引入 SQLite、Milvus、Redis 和可选 Neo4j。
+当前已接入 Eino、远程 LLM API、SQLite 和可选 Redis。Milvus 作为可插拔向量检索边界保留，未启用时明确降级到 BM25；Neo4j GraphRAG 进入下一阶段。
 
 ## 8. 本地运行
 
@@ -409,7 +410,7 @@ Claude Desktop 或 Cursor MCP 配置示例：
 }
 ```
 
-当前 Stage 4 版本已使用官方 MCP Go SDK 注册 `load_book`、`list_books`、`search_book`、`get_chapter`。`search_book` 通过 Eino Graph 执行 BM25 检索、远程 API 生成、确定性引用校验和可选语义 Self-RAG；未配置 API 时自动降级为抽取式回答。配置方法见 [阶段 4 实现说明](docs/STAGE4_IMPLEMENTATION.md)。
+当前 Stage 5 版本已使用官方 MCP Go SDK 注册完整书籍管理、检索、导入状态和系统状态工具。`search_book` 通过 Eino Graph 执行 BM25 检索、远程 API 生成、确定性引用校验和可选语义 Self-RAG；未配置 API 时自动降级为抽取式回答。默认数据存入 SQLite，可选 Redis 缓存。配置和迁移方法见 [阶段 5 实现说明](docs/STAGE5_IMPLEMENTATION.md)。
 
 ## 9. 参考
 

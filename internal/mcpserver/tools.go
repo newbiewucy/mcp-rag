@@ -19,6 +19,7 @@ type LoadBookInput struct {
 }
 
 type LoadBookData struct {
+	JobID        string `json:"job_id" jsonschema:"completed ingest job id"`
 	BookID       string `json:"book_id" jsonschema:"stable book id"`
 	Title        string `json:"title" jsonschema:"book title"`
 	Format       string `json:"format" jsonschema:"source format"`
@@ -55,6 +56,33 @@ type GetChapterData struct {
 	ChunkIDs []string `json:"chunk_ids" jsonschema:"chunks generated from this chapter"`
 }
 
+type DeleteBookInput struct {
+	BookID string `json:"book_id" jsonschema:"book id to delete; explicit confirmation boundary"`
+}
+
+type DeleteBookData struct {
+	BookID string `json:"book_id" jsonschema:"deleted book id"`
+	Status string `json:"status" jsonschema:"deletion status"`
+}
+
+type ListIngestJobsInput struct {
+	Limit int `json:"limit,omitempty" jsonschema:"maximum recent jobs, up to 100"`
+}
+
+type ListIngestJobsData struct {
+	Jobs []storage.IngestJob `json:"jobs" jsonschema:"recent synchronous ingest jobs"`
+}
+
+type SystemStatusInput struct{}
+
+type SystemStatusData struct {
+	StorageDriver string `json:"storage_driver" jsonschema:"active metadata store"`
+	RedisEnabled  bool   `json:"redis_enabled" jsonschema:"whether Redis was requested"`
+	MilvusEnabled bool   `json:"milvus_enabled" jsonschema:"whether Milvus was requested"`
+	VectorStatus  string `json:"vector_status" jsonschema:"vector index capability status"`
+	CacheStatus   string `json:"cache_status" jsonschema:"query cache capability status"`
+}
+
 func registerTools(server *mcp.Server, deps Dependencies) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "load_book",
@@ -75,6 +103,21 @@ func registerTools(server *mcp.Server, deps Dependencies) {
 		Name:        "get_chapter",
 		Description: "Read a stored chapter by exact title. book_id is optional only when one book is indexed.",
 	}, deps.getChapter)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "delete_book",
+		Description: "Delete one explicitly selected book and its chapters, chunks, and cached search results.",
+	}, deps.deleteBook)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "list_ingest_jobs",
+		Description: "List recent book ingest jobs and their completion status.",
+	}, deps.listIngestJobs)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "system_status",
+		Description: "Report active storage and optional Redis/Milvus capability status.",
+	}, deps.systemStatus)
 }
 
 func (d Dependencies) loadBook(ctx context.Context, req *mcp.CallToolRequest, input LoadBookInput) (*mcp.CallToolResult, app.ToolResponse[LoadBookData], error) {
@@ -85,15 +128,18 @@ func (d Dependencies) loadBook(ctx context.Context, req *mcp.CallToolRequest, in
 	}
 	doc, err := ingest.NewFileLoader().Load(input.Path, input.Title)
 	if err != nil {
+		_, _ = d.Store.RecordIngestFailure(input.Path, input.Title, truncateError(err.Error()))
 		return nil, app.ToolResponse[LoadBookData]{}, err
 	}
 	result, err := d.Store.AddDocument(doc, input.ForceReindex)
 	if err != nil {
+		_, _ = d.Store.RecordIngestFailure(input.Path, doc.Title, truncateError(err.Error()))
 		return nil, app.ToolResponse[LoadBookData]{}, err
 	}
 
 	d.Logger.Info("book indexed", "book_id", result.Book.ID, "title", result.Book.Title, "chapters", result.ChapterCount, "chunks", result.ChunkCount)
 	return nil, app.OK("book indexed", LoadBookData{
+		JobID:        result.Job.ID,
 		BookID:       result.Book.ID,
 		Title:        result.Book.Title,
 		Format:       result.Book.Format,
@@ -101,6 +147,15 @@ func (d Dependencies) loadBook(ctx context.Context, req *mcp.CallToolRequest, in
 		ChunkCount:   result.ChunkCount,
 		Status:       result.Book.Status,
 	}), nil
+}
+
+func truncateError(message string) string {
+	message = strings.TrimSpace(message)
+	runes := []rune(message)
+	if len(runes) > 500 {
+		return string(runes[:500])
+	}
+	return message
 }
 
 func (d Dependencies) listBooks(ctx context.Context, req *mcp.CallToolRequest, input ListBooksInput) (*mcp.CallToolResult, app.ToolResponse[ListBooksData], error) {
@@ -123,6 +178,23 @@ func (d Dependencies) searchBook(ctx context.Context, req *mcp.CallToolRequest, 
 	if input.TopK > 20 {
 		input.TopK = 20
 	}
+	cacheable := d.Cache != nil && strings.TrimSpace(input.SessionID) == "" && strings.TrimSpace(input.BookID) != ""
+	if cacheable {
+		bookID, err := d.Store.ResolveBookID(input.BookID)
+		if err != nil {
+			return nil, app.ToolResponse[SearchBookData]{}, err
+		}
+		input.BookID = bookID
+		cached, found, err := d.Cache.GetSearch(ctx, bookID, input.Query, input.TopK, d.Config.LLMModel)
+		if err != nil {
+			d.Logger.Warn("redis query cache read failed", "book_id", bookID, "error", err)
+		} else if found {
+			cached.Trace.CacheHit = true
+			cached.Trace.DurationMS = 0
+			d.Logger.Info("book search cache hit", "book_id", bookID, "top_k", input.TopK)
+			return nil, app.OK("book search served from cache", cached), nil
+		}
+	}
 	graph, err := agent.NewSearchGraphWithOptions(ctx, d.Store, agent.SearchGraphOptions{
 		LLMClient:         d.LLM,
 		SessionStore:      d.Sessions,
@@ -141,6 +213,11 @@ func (d Dependencies) searchBook(ctx context.Context, req *mcp.CallToolRequest, 
 	if err != nil {
 		return nil, app.ToolResponse[SearchBookData]{}, err
 	}
+	if cacheable {
+		if err := d.Cache.SetSearch(ctx, result.BookID, input.Query, input.TopK, d.Config.LLMModel, result); err != nil {
+			d.Logger.Warn("redis query cache write failed", "book_id", result.BookID, "error", err)
+		}
+	}
 
 	d.Logger.Info("book searched through agent graph",
 		"request_id", result.Trace.RequestID,
@@ -157,6 +234,57 @@ func (d Dependencies) searchBook(ctx context.Context, req *mcp.CallToolRequest, 
 		"duration_ms", result.Trace.DurationMS,
 	)
 	return nil, app.OK("book searched through agent graph", result), nil
+}
+
+func (d Dependencies) deleteBook(ctx context.Context, req *mcp.CallToolRequest, input DeleteBookInput) (*mcp.CallToolResult, app.ToolResponse[DeleteBookData], error) {
+	_ = req
+	bookID := strings.TrimSpace(input.BookID)
+	if bookID == "" {
+		return nil, app.ToolResponse[DeleteBookData]{}, app.NewError(app.ErrBookRequired, "book_id is required for deletion", true, "pass the exact book_id returned by list_books")
+	}
+	if err := d.Store.DeleteBook(bookID); err != nil {
+		return nil, app.ToolResponse[DeleteBookData]{}, err
+	}
+	if d.Cache != nil {
+		if err := d.Cache.DeleteBook(ctx, bookID); err != nil {
+			d.Logger.Warn("redis cache invalidation failed after book deletion", "book_id", bookID, "error", err)
+		}
+	}
+	d.Logger.Info("book deleted", "book_id", bookID)
+	return nil, app.OK("book and local indexes deleted", DeleteBookData{BookID: bookID, Status: "deleted"}), nil
+}
+
+func (d Dependencies) listIngestJobs(ctx context.Context, req *mcp.CallToolRequest, input ListIngestJobsInput) (*mcp.CallToolResult, app.ToolResponse[ListIngestJobsData], error) {
+	_ = ctx
+	_ = req
+	if input.Limit <= 0 || input.Limit > 100 {
+		input.Limit = 20
+	}
+	return nil, app.OK("recent ingest jobs loaded", ListIngestJobsData{Jobs: d.Store.ListIngestJobs(input.Limit)}), nil
+}
+
+func (d Dependencies) systemStatus(ctx context.Context, req *mcp.CallToolRequest, input SystemStatusInput) (*mcp.CallToolResult, app.ToolResponse[SystemStatusData], error) {
+	_ = ctx
+	_ = req
+	_ = input
+	cacheStatus := "disabled"
+	if d.Cache != nil {
+		cacheStatus = "ready"
+	} else if d.Config.RedisEnabled {
+		cacheStatus = "degraded_to_memory"
+	}
+	vectorStatus := "disabled_bm25_fallback"
+	if d.Config.MilvusEnabled {
+		vectorStatus = "configured_adapter_pending_embedding_provider"
+	}
+	data := SystemStatusData{
+		StorageDriver: d.Config.StorageDriver,
+		RedisEnabled:  d.Config.RedisEnabled,
+		MilvusEnabled: d.Config.MilvusEnabled,
+		VectorStatus:  vectorStatus,
+		CacheStatus:   cacheStatus,
+	}
+	return nil, app.OK("stage 5 capability status", data), nil
 }
 
 func (d Dependencies) getChapter(ctx context.Context, req *mcp.CallToolRequest, input GetChapterInput) (*mcp.CallToolResult, app.ToolResponse[GetChapterData], error) {

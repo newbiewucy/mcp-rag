@@ -1,16 +1,18 @@
 server:
   name: mcp-rag
-  version: 0.4.0-stage4-api
+  version: 0.5.0-stage5-storage
   transport: stdio
 
 storage:
   data_dir: .mcp-rag
-  metadata_store: json
+  driver: sqlite # 可切回 json 兼容旧版
+  sqlite_path: .mcp-rag/books.db
 
 logging:
   level: info
 
-# 当前程序通过同名 MCP_RAG_* 环境变量加载配置；此 YAML 用于展示推荐值。
+# 默认读取 configs/config.yaml；也可通过 MCP_RAG_CONFIG 指定文件。
+# 环境变量 MCP_RAG_* 的优先级高于 YAML。
 llm:
   enabled: true
   provider: openai_responses # 或 openai_compatible
@@ -23,10 +25,23 @@ llm:
   max_retries: 1
   semantic_self_check: true
 
+redis:
+  enabled: false
+  address: localhost:6379
+  password: ""
+  db: 0
+  ttl_seconds: 1800
+
+milvus:
+  enabled: false
+  address: localhost:19530
+  collection: book_chunks
+
 technical_decisions:
   mcp_sdk: github.com/modelcontextprotocol/go-sdk
   mcp_transport: stdio
   agent_orchestration: Eino Graph / Workflow
   llm_runtime: remote API
-  metadata_stage0: local JSON file
-  metadata_target: SQLite
+  metadata_store: SQLite with automatic JSON migration
+  session_and_query_cache: Redis with memory fallback
+  vector_store: optional Milvus adapter boundary with BM25 fallback

@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestLoadEnablesConfiguredAPILLM(t *testing.T) {
 	t.Setenv("MCP_RAG_LLM_API_KEY", "secret")
@@ -20,6 +24,38 @@ func TestLoadEnablesConfiguredAPILLM(t *testing.T) {
 	}
 	if config.LLMTimeout.Seconds() != 12 || config.LLMMaxOutputTokens != 800 || config.LLMMaxRetries != 2 {
 		t.Fatalf("unexpected limits: %+v", config)
+	}
+}
+
+func TestLoadStage5StorageDefaults(t *testing.T) {
+	t.Setenv("MCP_RAG_CONFIG", "")
+	t.Setenv("MCP_RAG_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	config, err := LoadWithError()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if config.StorageDriver != "sqlite" {
+		t.Fatalf("expected sqlite default, got %q", config.StorageDriver)
+	}
+	if config.SQLitePath != filepath.Join(config.DataDir, "books.db") {
+		t.Fatalf("unexpected sqlite path: %q", config.SQLitePath)
+	}
+}
+
+func TestLoadReadsYAMLAndEnvironmentOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := []byte("storage:\n  driver: json\nredis:\n  enabled: true\n  address: yaml-redis:6379\n")
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("MCP_RAG_CONFIG", path)
+	t.Setenv("MCP_RAG_REDIS_ADDRESS", "env-redis:6379")
+	config, err := LoadWithError()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if config.StorageDriver != "json" || !config.RedisEnabled || config.RedisAddress != "env-redis:6379" {
+		t.Fatalf("unexpected merged config: %+v", config)
 	}
 }
 

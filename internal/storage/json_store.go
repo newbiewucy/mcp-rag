@@ -17,44 +17,6 @@ import (
 	"mcp-rag/internal/retrieval"
 )
 
-type BookMeta struct {
-	ID           string    `json:"id" jsonschema:"stable book id"`
-	Title        string    `json:"title" jsonschema:"book title"`
-	Format       string    `json:"format" jsonschema:"source format"`
-	Path         string    `json:"path" jsonschema:"absolute source path"`
-	Status       string    `json:"status" jsonschema:"ingest status"`
-	ChapterCount int       `json:"chapter_count" jsonschema:"number of parsed chapters"`
-	ChunkCount   int       `json:"chunk_count" jsonschema:"number of generated chunks"`
-	CreatedAt    time.Time `json:"created_at" jsonschema:"first ingest time"`
-	UpdatedAt    time.Time `json:"updated_at" jsonschema:"last ingest time"`
-}
-
-type ChapterRecord struct {
-	ID       string   `json:"id" jsonschema:"stable chapter id"`
-	BookID   string   `json:"book_id" jsonschema:"owning book id"`
-	Title    string   `json:"title" jsonschema:"chapter title"`
-	Order    int      `json:"order" jsonschema:"chapter order"`
-	Page     int      `json:"page,omitempty" jsonschema:"optional source page"`
-	Text     string   `json:"text" jsonschema:"chapter text"`
-	ChunkIDs []string `json:"chunk_ids" jsonschema:"chunks generated from this chapter"`
-}
-
-type ChunkRecord struct {
-	ID           string `json:"id" jsonschema:"stable chunk id"`
-	BookID       string `json:"book_id" jsonschema:"owning book id"`
-	ChapterID    string `json:"chapter_id" jsonschema:"owning chapter id"`
-	ChapterTitle string `json:"chapter_title" jsonschema:"chapter title"`
-	Index        int    `json:"index" jsonschema:"global chunk order in book"`
-	Text         string `json:"text" jsonschema:"chunk text"`
-	TokenSize    int    `json:"token_size" jsonschema:"rough token estimate"`
-}
-
-type IngestResult struct {
-	Book         BookMeta `json:"book" jsonschema:"stored book metadata"`
-	ChapterCount int      `json:"chapter_count" jsonschema:"parsed chapter count"`
-	ChunkCount   int      `json:"chunk_count" jsonschema:"generated chunk count"`
-}
-
 type JSONStore struct {
 	mu   sync.RWMutex
 	path string
@@ -65,6 +27,7 @@ type metadata struct {
 	Books    []BookMeta      `json:"books"`
 	Chapters []ChapterRecord `json:"chapters"`
 	Chunks   []ChunkRecord   `json:"chunks"`
+	Jobs     []IngestJob     `json:"ingest_jobs,omitempty"`
 }
 
 func OpenJSONStore(dataDir string) (*JSONStore, error) {
@@ -127,18 +90,70 @@ func (s *JSONStore) AddDocument(doc ingest.Document, forceReindex bool) (IngestR
 		CreatedAt:    createdAt,
 		UpdatedAt:    now,
 	}
+	completedAt := now
+	job := IngestJob{
+		ID:          stableID("job", doc.Path, now.Format(time.RFC3339Nano)),
+		BookID:      bookID,
+		Path:        doc.Path,
+		Title:       doc.Title,
+		Status:      "indexed",
+		StartedAt:   now,
+		CompletedAt: &completedAt,
+	}
 
 	s.removeBookDataLocked(bookID)
 	s.data.Books = append(s.data.Books, book)
 	s.data.Chapters = append(s.data.Chapters, toChapterRecords(bookID, doc.Chapters, chunks)...)
 	s.data.Chunks = append(s.data.Chunks, toChunkRecords(chunks)...)
+	s.data.Jobs = append(s.data.Jobs, job)
 	s.sortLocked()
 
 	if err := s.saveLocked(); err != nil {
 		return IngestResult{}, err
 	}
-	return IngestResult{Book: book, ChapterCount: len(doc.Chapters), ChunkCount: len(chunks)}, nil
+	return IngestResult{Book: book, Job: job, ChapterCount: len(doc.Chapters), ChunkCount: len(chunks)}, nil
 }
+
+func (s *JSONStore) DeleteBook(bookID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	bookID = strings.TrimSpace(bookID)
+	if _, ok := s.findBookLocked(bookID); !ok {
+		return fmt.Errorf("book %q not found", bookID)
+	}
+	s.removeBookDataLocked(bookID)
+	return s.saveLocked()
+}
+
+func (s *JSONStore) ListIngestJobs(limit int) []IngestJob {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 || limit > len(s.data.Jobs) {
+		limit = len(s.data.Jobs)
+	}
+	jobs := make([]IngestJob, 0, limit)
+	for index := len(s.data.Jobs) - 1; index >= 0 && len(jobs) < limit; index-- {
+		jobs = append(jobs, s.data.Jobs[index])
+	}
+	return jobs
+}
+
+func (s *JSONStore) RecordIngestFailure(path string, title string, message string) (IngestJob, error) {
+	now := time.Now().UTC()
+	job := IngestJob{
+		ID: stableID("job", path, now.Format(time.RFC3339Nano)), Path: path, Title: title,
+		Status: "failed", Error: message, StartedAt: now, CompletedAt: &now,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.Jobs = append(s.data.Jobs, job)
+	if err := s.saveLocked(); err != nil {
+		return IngestJob{}, err
+	}
+	return job, nil
+}
+
+func (s *JSONStore) Close() error { return nil }
 
 func (s *JSONStore) ListBooks() []BookMeta {
 	s.mu.RLock()
